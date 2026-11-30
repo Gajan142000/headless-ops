@@ -1,0 +1,16 @@
+[Unit]
+Description=headless-ops Slack bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ops
+WorkingDirectory=@REPO@
+Environment=ENV_FILE=/etc/headless-ops/env DATA_DIR=/var/lib/headless-ops
+ExecStart=@REPO@/node_modules/.bin/tsx bridge/src/main.ts
+Restart=always
+RestartSec=3
+# No NoNewPrivileges here: the bridge starts the agent with sudo.
+
+[Install]
+WantedBy=multi-user.target

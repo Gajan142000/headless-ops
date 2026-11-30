@@ -1,0 +1,11 @@
+{
+  "triggerEvent": "BOOKING_CREATED",
+  "createdAt": "2026-12-01T10:00:00Z",
+  "payload": {
+    "uid": "bk_example_1",
+    "eventTitle": "Demo, 30 min",
+    "startTime": "2026-12-03T16:00:00Z",
+    "attendees": [{ "email": "dana@northwind-health.example", "name": "Dana Example", "timeZone": "America/New_York" }],
+    "responses": { "notes": { "value": "Example note: we copy data between two portals by hand. Can you automate that?" } }
+  }
+}

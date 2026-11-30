@@ -1,0 +1,69 @@
+#!/bin/sh
+# Call the ops server as the agent.
+#
+#   ops-api GET /api/jobs/j_0123456789abcdef
+#   ops-api POST /api/jobs/j_0123456789abcdef/complete -d @result.json
+#
+# On the box this file is in /usr/local/libexec/headless-ops, and it runs as the `ops` user through the agent's
+# shim (agent-shim). It reaches the server through Cloudflare Access with the agent's own service token, so the
+# server knows the caller is the agent and answers only the agent's routes. The token is in /etc/headless-ops/env
+# (0600), which the agent cannot read. It goes to curl in a 0600 header file, never on a command line.
+#
+# On a laptop, run it from the checkout. It reads the checkout's .env and calls the local server.
+set -eu
+# A fixed PATH: this script reads a key, so it must not run a `sed` or a `curl` the caller chose.
+PATH=/usr/bin:/bin
+[ $# -ge 2 ] || { echo "usage: ops-api METHOD PATH [-d BODY|@FILE|@-]" >&2; exit 2; }
+BOX_ENV=/etc/headless-ops/env
+LAPTOP_ENV="$(dirname "$0")/../.env"
+if [ -r "$BOX_ENV" ]; then ENV_FILE=$BOX_ENV; elif [ -r "$LAPTOP_ENV" ]; then ENV_FILE=$LAPTOP_ENV; else
+  echo "ops-api: no $BOX_ENV, and no .env in the checkout" >&2; exit 1
+fi
+get() { sed -n "s/^$1=//p" "$ENV_FILE" | sed 's/^"//; s/"$//'; }
+
+method=$1
+path=$2
+shift 2
+case "$method" in GET | POST) ;; *) echo "ops-api: METHOD is GET or POST" >&2; exit 2 ;; esac
+# The host is fixed. A path must start with "/", or "@other.host/x" would send the token to another host.
+case "$path" in /*) ;; *) echo "ops-api: PATH must start with /" >&2; exit 2 ;; esac
+
+# Only one JSON body may follow the path. Any other curl argument could send the token to another host.
+body=
+if [ $# -gt 0 ]; then
+  { [ $# -eq 2 ] && [ "$1" = -d ]; } || { echo "ops-api: only -d BODY may follow the path" >&2; exit 2; }
+  case "$2" in
+    @-) body="$(cat)" ;;
+    # On the box the shim turns a body file into stdin, so this user never opens a path the agent names.
+    @*) [ "$ENV_FILE" != "$BOX_ENV" ] || { echo "ops-api: a body file goes on stdin as -d @-" >&2; exit 2; }
+        body="$(cat -- "${2#@}")" ;;
+    *) body=$2 ;;
+  esac
+fi
+
+# The server comes from the env file, never from the caller: the agent must not choose where its token goes.
+base="$(get PUBLIC_URL)"
+case "$base" in
+  https://*) ;;
+  "")
+    port="$(get PORT)"
+    base="http://localhost:${port:-5005}"
+    ;;
+  # The token must not cross a network in the clear.
+  *) echo "ops-api: PUBLIC_URL must start with https://" >&2; exit 2 ;;
+esac
+
+umask 077
+hdr="$(mktemp)"
+trap 'rm -f "$hdr"' EXIT
+{
+  printf 'CF-Access-Client-Id: %s\n' "$(get AGENT_ACCESS_CLIENT_ID)"
+  printf 'CF-Access-Client-Secret: %s\n' "$(get AGENT_ACCESS_CLIENT_SECRET)"
+  printf 'content-type: application/json\n'
+} > "$hdr"
+
+if [ -n "$body" ]; then
+  printf '%s' "$body" | curl -sS --fail-with-body -X "$method" -H "@$hdr" --data-binary @- "$base$path"
+else
+  curl -sS --fail-with-body -X "$method" -H "@$hdr" "$base$path"
+fi

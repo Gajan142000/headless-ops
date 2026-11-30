@@ -1,0 +1,63 @@
+#!/bin/sh
+# Read the CRM (Attio) as the agent. Read only: the agent asks the server for each write (server/src/writes.ts).
+#
+#   attio-api POST /v2/objects/companies/records/query -d '{"filter":{"domains":{"root_domain":{"$eq":"acme.com"}}},"limit":1}'
+#   attio-api GET "/v2/notes?parent_object=companies&parent_record_id=<record id>&limit=10"
+#
+# A GET reads. The one POST it sends is a query: a path that ends in /query. Every other method and path is
+# refused here, so the key cannot make a write, whatever the agent was told to do.
+#
+# On the box it runs as the `ops` user through the agent's shim (agent-shim). The key is in
+# /etc/headless-ops/env (0600), which the agent cannot read. For a second wall, give the key read scopes only.
+set -eu
+# A fixed PATH: this script reads a key, so it must not run a `sed` or a `curl` the caller chose.
+PATH=/usr/bin:/bin
+[ $# -ge 2 ] || { echo "usage: attio-api GET PATH | attio-api POST PATH/query -d BODY|@FILE|@-" >&2; exit 2; }
+method=$1
+path=$2
+shift 2
+# The host is fixed. A path must start with "/v2/", or "@other.host/x" would send the key to another host.
+case "$path" in /v2/*) ;; *) echo "attio-api: PATH must start with /v2/" >&2; exit 2 ;; esac
+case "$path" in *..*) echo "attio-api: PATH must not hold .." >&2; exit 2 ;; esac
+case "$method" in
+  GET)
+    [ $# -eq 0 ] || { echo "attio-api: a GET takes no body" >&2; exit 2; }
+    case "$path" in *[!A-Za-z0-9_/?\&=%.,:-]*) echo "attio-api: PATH holds a character it does not allow" >&2; exit 2 ;; esac
+    ;;
+  POST)
+    # No "?" and no "%": the path the server sees must be the path this line checked.
+    case "$path" in *[!A-Za-z0-9_/-]*) echo "attio-api: a POST path holds letters, digits, _ - and / only" >&2; exit 2 ;; esac
+    case "$path" in /v2/*/query) ;; *) echo "attio-api: read only. The one POST is a query: PATH must end in /query" >&2; exit 2 ;; esac
+    { [ $# -eq 2 ] && [ "$1" = -d ]; } || { echo "attio-api: a query needs -d BODY" >&2; exit 2; }
+    ;;
+  *) echo "attio-api: read only. METHOD is GET or POST" >&2; exit 2 ;;
+esac
+
+BOX_ENV=/etc/headless-ops/env
+LAPTOP_ENV="$(dirname "$0")/../.env"
+if [ -r "$BOX_ENV" ]; then ENV_FILE=$BOX_ENV; elif [ -r "$LAPTOP_ENV" ]; then ENV_FILE=$LAPTOP_ENV; else
+  echo "attio-api: no $BOX_ENV, and no .env in the checkout" >&2; exit 1
+fi
+key="$(sed -n 's/^ATTIO_API_KEY=//p' "$ENV_FILE" | sed 's/^"//; s/"$//')"
+[ -n "$key" ] || { echo "attio-api: ATTIO_API_KEY is not set" >&2; exit 1; }
+
+umask 077
+hdr="$(mktemp)"
+trap 'rm -f "$hdr"' EXIT
+{
+  printf 'authorization: Bearer %s\n' "$key"
+  printf 'content-type: application/json\n'
+} > "$hdr"
+
+if [ "$method" = GET ]; then
+  curl -sS --fail-with-body --proto =https -H "@$hdr" "https://api.attio.com$path"
+  exit
+fi
+case "$2" in
+  @-) body="$(cat)" ;;
+  # On the box the shim turns a body file into stdin, so this user never opens a path the agent names.
+  @*) [ "$ENV_FILE" != "$BOX_ENV" ] || { echo "attio-api: a body file goes on stdin as -d @-" >&2; exit 2; }
+      body="$(cat -- "${2#@}")" ;;
+  *) body=$2 ;;
+esac
+printf '%s' "$body" | curl -sS --fail-with-body --proto =https -X POST -H "@$hdr" --data-binary @- "https://api.attio.com$path"

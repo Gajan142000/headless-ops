@@ -1,0 +1,16 @@
+[Unit]
+Description=headless-ops Cloudflare tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ops
+# TUNNEL_TOKEN=... in a 0600 file. `cloudflared service install` would put the token in a unit file anyone can read.
+EnvironmentFile=/etc/headless-ops/tunnel.env
+ExecStart=/usr/bin/env cloudflared tunnel --no-autoupdate run
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

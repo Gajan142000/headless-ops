@@ -1,0 +1,41 @@
+#!/bin/sh
+# Read Slack as the agent. Read only: the bridge posts the agent's reply, and nothing else posts for it.
+#
+#   slack-api conversations.history 'channel=C0123456789&limit=50'
+#   slack-api conversations.replies 'channel=C0123456789&ts=1733000000.000100'
+#   slack-api conversations.list 'types=public_channel,private_channel&limit=200'
+#   slack-api users.info 'user=U0123456789'
+#
+# It calls the four methods below and no other, so the token cannot post, react or delete. It reads only the
+# channels the agent's bot is a member of: invite the bot to a channel to let the agent read it.
+#
+# On the box it runs as the `ops` user through the agent's shim (agent-shim). The token is in
+# /etc/headless-ops/env (0600), which the agent cannot read.
+set -eu
+# A fixed PATH: this script reads a token, so it must not run a `sed` or a `curl` the caller chose.
+PATH=/usr/bin:/bin
+{ [ $# -eq 1 ] || [ $# -eq 2 ]; } || { echo "usage: slack-api METHOD ['name=value&name=value']" >&2; exit 2; }
+method=$1
+query=${2:-}
+case "$method" in
+  conversations.history | conversations.replies | conversations.list | users.info) ;;
+  *) echo "slack-api: read only. METHOD is conversations.history, conversations.replies, conversations.list or users.info" >&2; exit 2 ;;
+esac
+# The query is the URL after "?". These characters cannot start a new host, a new path or a new curl argument.
+case "$query" in *[!A-Za-z0-9_=\&%.,-]*) echo "slack-api: the query holds a character it does not allow" >&2; exit 2 ;; esac
+
+BOX_ENV=/etc/headless-ops/env
+LAPTOP_ENV="$(dirname "$0")/../.env"
+if [ -r "$BOX_ENV" ]; then ENV_FILE=$BOX_ENV; elif [ -r "$LAPTOP_ENV" ]; then ENV_FILE=$LAPTOP_ENV; else
+  echo "slack-api: no $BOX_ENV, and no .env in the checkout" >&2; exit 1
+fi
+token="$(sed -n 's/^AGENT_SLACK_BOT_TOKEN=//p' "$ENV_FILE" | sed 's/^"//; s/"$//')"
+[ -n "$token" ] || { echo "slack-api: AGENT_SLACK_BOT_TOKEN is not set" >&2; exit 1; }
+
+umask 077
+hdr="$(mktemp)"
+trap 'rm -f "$hdr"' EXIT
+printf 'authorization: Bearer %s\n' "$token" > "$hdr"
+
+# Slack answers 200 with {"ok": false, "error": ...} when it refuses. The caller reads `ok`.
+curl -sS --fail-with-body --proto =https -H "@$hdr" "https://slack.com/api/$method?$query"

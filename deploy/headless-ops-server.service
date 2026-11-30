@@ -1,0 +1,20 @@
+[Unit]
+Description=headless-ops server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ops
+WorkingDirectory=@REPO@
+Environment=ENV_FILE=/etc/headless-ops/env DATA_DIR=/var/lib/headless-ops
+ExecStart=@REPO@/node_modules/.bin/tsx server/src/index.ts
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/headless-ops
+
+[Install]
+WantedBy=multi-user.target

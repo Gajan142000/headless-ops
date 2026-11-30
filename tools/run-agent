@@ -1,0 +1,23 @@
+#!/bin/sh
+# Starts the agent's program as the `agent` user. The bridge runs as `ops` and calls:
+#
+#   sudo -n -H -u agent /usr/local/libexec/headless-ops/run-agent claude -p ...
+#
+# sudo allows the `ops` user this one file as `agent`, and root owns it. So the bridge can start the agent and
+# do nothing else as that user.
+set -eu
+program=${1:-}
+shift || true
+case "$program" in
+  claude | t3) ;;
+  *) echo "run-agent: the program is claude or t3" >&2; exit 2 ;;
+esac
+export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+# A subscription token from `claude setup-token`, or an API key. One line: NAME=value.
+if [ -r "$HOME/.config/headless-ops/claude.env" ]; then
+  set -a
+  . "$HOME/.config/headless-ops/claude.env"
+  set +a
+fi
+cd "$HOME/workspace"
+exec "$program" "$@"

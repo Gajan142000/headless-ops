@@ -1,0 +1,38 @@
+#!/bin/sh
+# Search the web through Exa as the agent. Copy this file to wrap another vendor API.
+#
+#   exa-api /search -d '{"query":"Acme Health revenue cycle","numResults":5,"contents":{"highlights":true}}'
+#
+# Every route is a POST with one JSON body. On the box it runs as the `ops` user through the agent's shim
+# (agent-shim). The key is in /etc/headless-ops/env (0600), which the agent cannot read.
+set -eu
+# A fixed PATH: this script reads a key, so it must not run a `sed` or a `curl` the caller chose.
+PATH=/usr/bin:/bin
+{ [ $# -eq 3 ] && [ "$2" = -d ]; } || { echo "usage: exa-api PATH -d BODY|@FILE|@-" >&2; exit 2; }
+BOX_ENV=/etc/headless-ops/env
+LAPTOP_ENV="$(dirname "$0")/../.env"
+if [ -r "$BOX_ENV" ]; then ENV_FILE=$BOX_ENV; elif [ -r "$LAPTOP_ENV" ]; then ENV_FILE=$LAPTOP_ENV; else
+  echo "exa-api: no $BOX_ENV, and no .env in the checkout" >&2; exit 1
+fi
+key="$(sed -n 's/^EXA_API_KEY=//p' "$ENV_FILE" | sed 's/^"//; s/"$//')"
+[ -n "$key" ] || { echo "exa-api: EXA_API_KEY is not set" >&2; exit 1; }
+
+path=$1
+# The host is fixed. A path must start with "/", or "@other.host/x" would send the key to another host.
+case "$path" in /*) ;; *) echo "exa-api: PATH must start with /" >&2; exit 2 ;; esac
+case "$3" in
+  @-) body="$(cat)" ;;
+  @*) [ "$ENV_FILE" != "$BOX_ENV" ] || { echo "exa-api: a body file goes on stdin as -d @-" >&2; exit 2; }
+      body="$(cat -- "${3#@}")" ;;
+  *) body=$3 ;;
+esac
+
+umask 077
+hdr="$(mktemp)"
+trap 'rm -f "$hdr"' EXIT
+{
+  printf 'x-api-key: %s\n' "$key"
+  printf 'content-type: application/json\n'
+} > "$hdr"
+
+printf '%s' "$body" | curl -sS --fail-with-body --proto =https -X POST -H "@$hdr" --data-binary @- "https://api.exa.ai$path"

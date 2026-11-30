@@ -1,0 +1,17 @@
+{
+  "display_information": {
+    "name": "Ops Server",
+    "description": "The ops server's posts: bookings, alerts, and the tag that starts the agent's run."
+  },
+  "features": {
+    "bot_user": { "display_name": "Ops Server", "always_online": false }
+  },
+  "oauth_config": {
+    "scopes": { "bot": ["chat:write"] }
+  },
+  "settings": {
+    "socket_mode_enabled": false,
+    "org_deploy_enabled": false,
+    "token_rotation_enabled": false
+  }
+}

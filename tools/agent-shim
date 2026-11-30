@@ -1,0 +1,40 @@
+#!/bin/sh
+# The agent's copy of each tool. install.sh puts this file in the agent's ~/.local/bin under each tool's name.
+# It runs the real tool as the `ops` user, the one user that can read the keys.
+#
+# A body in a file (-d @FILE) is read here, as the agent, and passed on stdin. So the `ops` user never opens a
+# path the agent names.
+set -eu
+tool=${0##*/}
+# sudo allows only the files in this folder, and root owns them.
+real="/usr/local/libexec/headless-ops/$tool"
+[ -x "$real" ] || { echo "$tool: $real is not installed. Run deploy/install.sh" >&2; exit 1; }
+
+body=
+n=$#
+while [ "$n" -gt 0 ]; do
+  a=$1
+  shift
+  n=$((n - 1))
+  if [ "$a" = -d ] && [ "$n" -gt 0 ]; then
+    v=$1
+    shift
+    n=$((n - 1))
+    case "$v" in
+      @-) ;;
+      @*)
+        body=${v#@}
+        [ -r "$body" ] || { echo "$tool: cannot read $body" >&2; exit 2; }
+        v=@-
+        ;;
+    esac
+    set -- "$@" "$a" "$v"
+  else
+    set -- "$@" "$a"
+  fi
+done
+
+if [ -n "$body" ]; then
+  exec sudo -n -H -u ops "$real" "$@" <"$body"
+fi
+exec sudo -n -H -u ops "$real" "$@"

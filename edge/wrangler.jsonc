@@ -1,0 +1,21 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "headless-ops-hooks",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-05-28",
+  // Use a custom domain, such as hooks.yourco.com. Then turn workers_dev off.
+  "workers_dev": true,
+  "preview_urls": false,
+  // "routes": [{ "pattern": "hooks.yourco.com", "custom_domain": true }],
+  "vars": {
+    // The Access-gated hostname of your server. No trailing slash.
+    "SERVER_URL": "https://ops.yourco.com"
+  },
+  "observability": {
+    "logs": {
+      "enabled": true,
+      // An invocation log keeps the request URL and headers, and a header holds the vendor's token or signature.
+      "invocation_logs": false
+    }
+  }
+}
