@@ -19,8 +19,8 @@ Read every card in `icp/` once, before you judge.
 
 For each company:
 
-1. Write the body to a file and ask the CRM: `attio-api POST /v2/objects/companies/records/query -d @body.json`, with `{"filter": {"domains": {"root_domain": {"$eq": "<domain>"}}}, "limit": 1}`. A company the CRM holds is `known`. Do not judge it again.
-2. For the rest, run one `exa-api /search` on the domain. Find what they sell, to whom, and the size.
+1. Ask the CRM: `ops-api GET "/api/crm/companies/<domain>"`. A 404 means it does not hold it. A company the CRM holds is `known`. Do not judge it again.
+2. For the rest, run one `WebSearch` on the domain. Find what they sell, to whom, and the size.
 3. Say `fit` and the card, or `no fit`. When you cannot tell, say `no fit`. A wrong `fit` costs a person's time.
 
 Put a domain in a command only when it holds letters, digits, `.` and `-` and nothing else.
@@ -32,11 +32,11 @@ Write `result.json`, then `ops-api POST "/api/jobs/$ARGUMENTS/complete" -d @resu
 ```json
 {
   "summary": "<n> companies: <n> fit, <n> no fit, <n> known",
-  "writes": [{ "type": "attio.note", "domain": "<domain>", "title": "Site visit: fit for <card>", "body": "<what they do, the size, the pages they read, why they fit>" }]
+  "writes": [{ "type": "crm.note", "domain": "<domain>", "title": "Site visit: fit for <card>", "body": "<what they do, the size, the pages they read, why they fit>" }]
 }
 ```
 
-One write for each `fit`, at most 5: the best five. The server makes the company in the CRM when it adds the note. No write for `no fit` or `known`.
+One `crm.company` write for each company you judged, so the next batch knows it: `{ "type": "crm.company", "domain": "<domain>", "name": "<name>", "status": "fit" | "no-fit", "icp": "<card name, for a fit>" }`. Then one `crm.note` for each `fit`, at most 5: the best five. No write for `known`.
 
 Your last message:
 

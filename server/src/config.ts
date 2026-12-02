@@ -1,5 +1,7 @@
 import { existsSync } from "node:fs";
 
+import { capLimit } from "../../bridge/src/cap.ts";
+
 export interface Config {
   port: number;
   dataDir: string;
@@ -18,6 +20,8 @@ export interface Config {
   /** The bot user of the agent's Slack app. A tag of this user starts a run. */
   agentSlackUserId: string;
   attioKey: string;
+  /** Agent runs a day, across the bridge and the local runner. The page shows how many are used. */
+  dailyRunCap: number;
 }
 
 type Env = Record<string, string | undefined>;
@@ -44,6 +48,7 @@ export function loadConfig(env: Env = process.env): Config {
     slackChannel: get("SLACK_CHANNEL"),
     agentSlackUserId: get("AGENT_SLACK_USER_ID"),
     attioKey: get("ATTIO_API_KEY"),
+    dailyRunCap: capLimit(get("DAILY_RUN_CAP")),
   };
   // Fail closed: a server that cannot check a login must not start.
   if (accessMode === "enforce") {

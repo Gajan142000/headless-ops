@@ -9,7 +9,10 @@ const cron: Cron = {
   schedule: "*/15 * * * *",
   async run(ctx) {
     const now = Date.now();
-    const stale = ctx.jobs().filter((j) => j.status === "queued" && now - Date.parse(j.createdAt) >= STALE_MS && !j.marks?.includes(MARK));
+    // A job whose run failed already shows the failure on the local page: it is not stale, it is failed.
+    const stale = ctx
+      .jobs()
+      .filter((j) => j.status === "queued" && now - Date.parse(j.createdAt) >= STALE_MS && !j.marks?.includes(MARK) && !j.thread?.some((t) => t.from === "agent"));
     if (stale.length === 0) return;
     const lines = stale.map((j) => `• \`${j.id}\` ${j.skill}, from ${j.source}`);
     const sent = await ctx.post(`:warning: ${stale.length} job(s) have no result after 30 minutes. Check that the bridge runs.\n${lines.join("\n")}`);

@@ -23,6 +23,23 @@ export interface Job {
   slack?: { channel: string; ts: string };
   /** Facts a cron keeps on a job, such as that it reported the job once. */
   marks?: string[];
+  /**
+   * The local runner's conversation, oldest first. It stands in for a Slack thread: the agent's replies and a
+   * person's follow-ups. The last entry from `you` means a run is due.
+   */
+  thread?: Turn[];
+  /** The agent session, so a follow-up continues it. */
+  session?: string;
+  /** A person's verdict on the result. It measures how often the agent is right. */
+  feedback?: { verdict: "good" | "wrong"; note?: string; at: string };
+}
+
+export interface Turn {
+  from: "you" | "agent";
+  text: string;
+  at: string;
+  /** The run failed. Its text says why. */
+  error?: boolean;
 }
 
 export const SKILL = /^[a-z0-9][a-z0-9-]{0,39}$/;

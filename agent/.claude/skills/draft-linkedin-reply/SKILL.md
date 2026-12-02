@@ -29,7 +29,7 @@ Answer the newest reply. The thread is context.
 ## 3. Draft
 
 - `no` and `thanks` get no draft.
-- With a `companyDomain`, read what the CRM holds first. Write `{"filter": {"domains": {"root_domain": {"$eq": "<domain>"}}}, "limit": 1}` to a file and run `attio-api POST /v2/objects/companies/records/query -d @body.json`. Then read the company's notes: `attio-api GET "/v2/notes?parent_object=companies&parent_record_id=<record id>&limit=10"`. Do not offer what a note says they already saw.
+- With a `companyDomain`, read what the CRM holds first: `ops-api GET "/api/crm/companies/<domain>"`. It returns the company and its last notes. Do not offer what a note says they already saw.
 - Read the closest card in `icp/`. Use only its pitch and its proof. Invent no customer, no number, no price and no date.
 - Write at most 60 words, in plain text, in the first person. It is a chat message, not an email: no greeting line, no sign-off, no bullet list.
 - Answer what they asked first. End with one next step: a time to talk, or one question.
@@ -49,7 +49,7 @@ Write `result.json`, then `ops-api POST "/api/jobs/$ARGUMENTS/complete" -d @resu
 ```json
 {
   "summary": "<name>, <company>: <kind>",
-  "writes": [{ "type": "attio.note", "domain": "<companyDomain>", "title": "LinkedIn reply: <kind>", "body": "<the block above>" }]
+  "writes": [{ "type": "crm.note", "domain": "<companyDomain>", "title": "LinkedIn reply: <kind>", "body": "<the block above>" }]
 }
 ```
 

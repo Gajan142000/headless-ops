@@ -1,10 +1,19 @@
-import { Hono } from "hono";
+import { readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { csrf } from "hono/csrf";
+import { HTTPException } from "hono/http-exception";
+
+import { readCap } from "../../bridge/src/cap.ts";
 
 import { allowed, identify, type Principal, type Verify } from "./auth.ts";
 import type { Config } from "./config.ts";
+import { type Crm, type Status, STATUSES } from "./crm.ts";
 import type { Inbox } from "./inbox.ts";
-import { type Job, type Jobs, SKILL } from "./jobs.ts";
+import { type Jobs, SKILL, type Turn } from "./jobs.ts";
+import { renderPage } from "./page.ts";
 import { BadBody, type Cron, type Ctx, type Hook, obj, str } from "./plugins.ts";
 import { type Slack, SlackRefused, wakeMessage } from "./slack.ts";
 import { applyWrites, parseWrites, type Write } from "./writes.ts";
@@ -19,6 +28,31 @@ export interface Deps {
   crons: Cron[];
   /** Returns how many writes it made. */
   write?: (writes: Write[]) => Promise<number>;
+  /** The local CRM. Without it, CRM writes are logged and skipped. */
+  crm?: Crm;
+  /** The skill names the page offers. Default: the folders in `agent/.claude/skills`. */
+  skills?: () => string[];
+}
+
+const SKILLS_DIR = resolve(import.meta.dirname, "../../agent/.claude/skills");
+const listSkills = (): string[] => {
+  try {
+    return readdirSync(SKILLS_DIR, { withFileTypes: true }).filter((e) => e.isDirectory() && SKILL.test(e.name)).map((e) => e.name).sort();
+  } catch {
+    return [];
+  }
+};
+
+const TEXT_MAX = 4_000;
+const NOTE_MAX = 1_000;
+
+/** A form from the page, or JSON from a script. */
+async function readBody(c: Context): Promise<{ body: Record<string, unknown>; form: boolean }> {
+  const type = c.req.header("content-type") ?? "";
+  if (type.includes("application/x-www-form-urlencoded") || type.includes("multipart/form-data")) {
+    return { body: (await c.req.parseBody()) as Record<string, unknown>, form: true };
+  }
+  return { body: obj(await c.req.json().catch(() => null)), form: false };
 }
 
 /** What a hook or a cron gets. `source` names it on each job it makes. */
@@ -64,28 +98,19 @@ export async function runCron(d: Deps, cron: Cron): Promise<void> {
   }
 }
 
-const esc = (s: string): string => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-
-function dashboard(jobs: Job[], crons: Cron[]): string {
-  const rows = jobs
-    .slice(0, 100)
-    .map((j) => `<tr><td>${esc(j.createdAt.slice(0, 16))}</td><td>${esc(j.skill)}</td><td>${esc(j.source)}</td><td>${j.status}</td><td>${esc(j.summary ?? j.label ?? "")}</td></tr>`)
-    .join("");
-  const clock = crons.map((c) => `<li><code>${esc(c.schedule)}</code> ${esc(c.name)}</li>`).join("");
-  return `<!doctype html><meta charset="utf-8"><title>headless-ops</title>
-<style>body{font:14px system-ui;margin:2rem;max-width:60rem}td,th{padding:.3rem .8rem .3rem 0;text-align:left;vertical-align:top}</style>
-<h1>headless-ops</h1><h2>Crons (UTC)</h2><ul>${clock}</ul>
-<h2>Jobs</h2><table><tr><th>When</th><th>Skill</th><th>From</th><th>Status</th><th>Summary</th></tr>${rows}</table>`;
-}
 
 export function createApp(d: Deps): Hono<{ Variables: { who: Principal } }> {
   const app = new Hono<{ Variables: { who: Principal } }>();
   const hooks = new Map(d.hooks.map((h) => [h.source, h]));
-  const write = d.write ?? ((writes: Write[]) => applyWrites(writes, d.config));
+  const write = d.write ?? ((writes: Write[]) => applyWrites(writes, d.config, fetch, d.crm));
+  const capFile = join(d.config.dataDir, "cap.json");
 
   app.get("/healthz", (c) => c.json({ ok: true }));
 
   app.use(bodyLimit({ maxSize: 1_000_000 }));
+  // The page posts forms to /api. A form from another site must not reach them through your browser. Hooks take
+  // no forms, and a vendor may send its body as text/plain, so they are left out.
+  app.use("/api/*", csrf({ origin: (origin) => /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) }));
   app.use(async (c, next) => {
     const who = await identify(c.req.header("cf-access-jwt-assertion"), d.config, d.verify);
     if (!who) return c.json({ error: "no login" }, 401);
@@ -113,16 +138,107 @@ export function createApp(d: Deps): Hono<{ Variables: { who: Principal } }> {
     return c.json({ ok: true });
   });
 
-  app.get("/", (c) => c.html(dashboard(d.jobs.list(), d.crons)));
+  app.get("/", (c) =>
+    c.html(
+      renderPage({
+        jobs: d.jobs.list(),
+        crons: d.crons,
+        skills: (d.skills ?? listSkills)(),
+        cap: readCap(capFile),
+        capLimit: d.config.dailyRunCap,
+        companies: d.crm?.list() ?? [],
+        counts: d.crm?.counts() ?? {},
+      }),
+    ),
+  );
   app.get("/api/jobs", (c) => c.json(d.jobs.list()));
 
-  // Start a skill by hand: {"skill": "research-company", "input": {"domain": "acme.com"}}
+  // Start a skill by hand: {"skill": "research-company", "input": {"domain": "acme.com"}}. From the page,
+  // `input` is JSON text in a form field.
   app.post("/api/jobs", async (c) => {
-    const body = obj(await c.req.json().catch(() => null));
+    const { body, form } = await readBody(c);
     const skill = str(body.skill);
     if (!skill || !SKILL.test(skill)) return c.json({ error: "skill: a skill name" }, 422);
-    const job = await makeCtx(d, "manual").run({ skill, input: body.input ?? {}, label: str(body.label) });
-    return c.json(job, 201);
+    let input: unknown = body.input ?? {};
+    if (form) {
+      try {
+        input = JSON.parse(str(body.input) || "{}");
+      } catch {
+        return c.json({ error: "input: not JSON" }, 422);
+      }
+    }
+    const job = await makeCtx(d, "manual").run({ skill, input, label: str(body.label) || undefined });
+    return form ? c.redirect("/", 303) : c.json(job, 201);
+  });
+
+  // A question for the agent, from a person. The local runner runs its text as the prompt, as the bridge
+  // runs a person's Slack message.
+  app.post("/api/chat", async (c) => {
+    const { body, form } = await readBody(c);
+    const text = str(body.text)?.trim();
+    if (!text) return c.json({ error: "text: the question" }, 422);
+    const job = await makeCtx(d, "manual:chat").run({ skill: "chat", input: { text: text.slice(0, TEXT_MAX) } });
+    return form ? c.redirect("/", 303) : c.json(job, 201);
+  });
+
+  // A person's verdict on a result: {"verdict": "good" | "wrong", "note": "..."}.
+  app.post("/api/jobs/:id/feedback", async (c) => {
+    const job = d.jobs.get(c.req.param("id"));
+    if (!job) return c.json({ error: "no such job" }, 404);
+    const { body, form } = await readBody(c);
+    const verdict = str(body.verdict);
+    if (verdict !== "good" && verdict !== "wrong") return c.json({ error: "verdict: good or wrong" }, 422);
+    const note = str(body.note)?.trim().slice(0, NOTE_MAX) || undefined;
+    d.jobs.save({ ...job, feedback: { verdict, note, at: new Date().toISOString() } });
+    return form ? c.redirect("/", 303) : c.json({ ok: true });
+  });
+
+  // A follow-up in a job's thread. The local runner continues the job's session with it.
+  app.post("/api/jobs/:id/ask", async (c) => {
+    const job = d.jobs.get(c.req.param("id"));
+    if (!job) return c.json({ error: "no such job" }, 404);
+    const { body, form } = await readBody(c);
+    const text = str(body.text)?.trim();
+    if (!text) return c.json({ error: "text: the follow-up" }, 422);
+    const turn: Turn = { from: "you", text: text.slice(0, TEXT_MAX), at: new Date().toISOString() };
+    d.jobs.save({ ...job, thread: [...(job.thread ?? []), turn] });
+    return form ? c.redirect("/", 303) : c.json({ ok: true });
+  });
+
+  // The local runner reports what the agent said: {"text": "...", "session": "...", "error": false}.
+  app.post("/api/jobs/:id/reply", async (c) => {
+    const job = d.jobs.get(c.req.param("id"));
+    if (!job) return c.json({ error: "no such job" }, 404);
+    const body = obj(await c.req.json().catch(() => null));
+    const text = str(body.text);
+    if (text === undefined) return c.json({ error: "text: the reply" }, 422);
+    const turn: Turn = { from: "agent", text: text.slice(0, 40_000), at: new Date().toISOString(), ...(body.error === true ? { error: true } : {}) };
+    // Read again: the agent's `complete` call landed during the run and changed the job.
+    const now = d.jobs.get(job.id) ?? job;
+    // A question has no `complete` call: the first answer closes it.
+    const closes = now.skill === "chat" && now.status === "queued" && !turn.error;
+    d.jobs.save({
+      ...now,
+      ...(closes ? { status: "done" as const, doneAt: turn.at } : {}),
+      thread: [...(now.thread ?? []), turn],
+      session: str(body.session) ?? now.session,
+    });
+    return c.json({ ok: true });
+  });
+
+  // The local CRM, read only. The agent reads it here: it holds no database.
+  app.get("/api/crm/companies", (c) => {
+    if (!d.crm) return c.json({ error: "no local CRM" }, 404);
+    const status = c.req.query("status");
+    if (status && !STATUSES.includes(status as Status)) return c.json({ error: `status: one of ${STATUSES.join(", ")}` }, 422);
+    const limit = Math.min(Number(c.req.query("limit") ?? 200) || 200, 500);
+    return c.json(d.crm.list(status as Status | undefined, limit));
+  });
+
+  app.get("/api/crm/companies/:domain", (c) => {
+    if (!d.crm) return c.json({ error: "no local CRM" }, 404);
+    const found = d.crm.get(c.req.param("domain").toLowerCase());
+    return found ? c.json(found) : c.json({ error: "not in the CRM" }, 404);
   });
 
   app.post("/api/crons/:name/run", async (c) => {
@@ -167,6 +283,8 @@ export function createApp(d: Deps): Hono<{ Variables: { who: Principal } }> {
   });
 
   app.onError((err, c) => {
+    // A refusal from middleware, such as the form check, keeps its own status.
+    if (err instanceof HTTPException) return err.getResponse();
     console.error(`[server] ${c.req.method} ${c.req.path}: ${err.stack ?? err.message}`);
     return c.json({ error: "server error" }, 500);
   });

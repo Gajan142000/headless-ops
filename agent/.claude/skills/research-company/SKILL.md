@@ -15,9 +15,9 @@ The argument is `$ARGUMENTS`.
 
 ## 2. Research (5 minutes at most)
 
-First ask the CRM what you already know. Write `{"filter": {"domains": {"root_domain": {"$eq": "<domain>"}}}, "limit": 1}` to a file and run `attio-api POST /v2/objects/companies/records/query -d @body.json`. With a record, read its notes: `attio-api GET "/v2/notes?parent_object=companies&parent_record_id=<record id>&limit=10"`. No key or no record is normal: go on.
+First ask the local CRM: `ops-api GET "/api/crm/companies/<domain>"`. It returns the company and its last notes. A 404 means the CRM does not hold it. No record is normal: go on.
 
-Then run two or three `exa-api /search` calls: the domain, the company name with "funding" or "customers", the person's name with the company. Find what they sell, to whom, how many people, the stage, and one recent fact.
+Then run two or three `WebSearch` calls, and `WebFetch` their own site: the domain, the company name with "funding" or "customers", the person's name with the company. Find what they sell, to whom, how many people, the stage, and one recent fact.
 
 ## 3. Judge
 
@@ -39,7 +39,7 @@ For a job, write `result.json` and run `ops-api POST "/api/jobs/$ARGUMENTS/compl
 ```json
 {
   "summary": "<company>: <fit / partial / no fit> for <card>",
-  "writes": [{ "type": "attio.note", "domain": "<domain>", "title": "Research", "body": "<the block above>" }]
+  "writes": [{ "type": "crm.note", "domain": "<domain>", "title": "Research", "body": "<the block above>" }]
 }
 ```
 

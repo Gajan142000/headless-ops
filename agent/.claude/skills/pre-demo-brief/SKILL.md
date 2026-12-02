@@ -15,8 +15,8 @@ The argument is `$ARGUMENTS`. A job id is `j_` and 16 hex characters, such as `j
 
 ## 2. Research (5 minutes at most)
 
-- The CRM: what you already know. Write `{"filter": {"domains": {"root_domain": {"$eq": "<domain>"}}}, "limit": 1}` to a file and run `attio-api POST /v2/objects/companies/records/query -d @body.json`. With a record, read its notes: `attio-api GET "/v2/notes?parent_object=companies&parent_record_id=<record id>&limit=10"`. An earlier call or a lost deal changes the brief. No key or no record is normal: go on.
-- The company: `exa-api /search` on the domain and the company name. What they do, size, stage, recent news.
+- The CRM: what you already know. Ask the local CRM: `ops-api GET "/api/crm/companies/<domain>"`. It returns the company and its last notes. A 404 means the CRM does not hold it. An earlier call or a lost deal changes the brief. No record is normal: go on.
+- The company: `WebSearch` on the domain and the company name, and `WebFetch` their site. What they do, size, stage, recent news.
 - The person: their role, and anything public that reads as the problem they want solved.
 - The cards: the closest card in `icp/`. Use its pitch and its proof. Invent no customer.
 
@@ -42,7 +42,7 @@ Write `result.json`, then `ops-api POST "/api/jobs/$ARGUMENTS/complete" -d @resu
 ```json
 {
   "summary": "<company>: <card or no fit>, <one line>",
-  "writes": [{ "type": "attio.note", "domain": "<domain>", "title": "Demo brief", "body": "<the brief>" }]
+  "writes": [{ "type": "crm.note", "domain": "<domain>", "title": "Demo brief", "body": "<the brief>" }]
 }
 ```
 

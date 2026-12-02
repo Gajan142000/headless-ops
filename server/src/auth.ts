@@ -38,10 +38,12 @@ export async function identify(jwt: string | undefined, config: Config, verify: 
   return null;
 }
 
-/** The only routes the agent may call. It reads one job and reports one result. */
+/** The only routes the agent may call. It reads one job, reports one result, and reads the local CRM. */
 const AGENT_ROUTES: ReadonlyArray<[string, RegExp]> = [
   ["GET", /^\/api\/jobs\/[^/]+$/],
   ["POST", /^\/api\/jobs\/[^/]+\/complete$/],
+  ["GET", /^\/api\/crm\/companies$/],
+  ["GET", /^\/api\/crm\/companies\/[^/]+$/],
 ];
 
 export function allowed(who: Principal, method: string, path: string): boolean {

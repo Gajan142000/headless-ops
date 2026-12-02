@@ -99,6 +99,26 @@ To add Slack: make the two apps ([`slack/README.md`](slack/README.md)), fill in 
 
 On a laptop the agent runs as you, so it can read `.env`. The box is where the isolation is.
 
+## Run it free, all on this machine
+
+No accounts, no keys and no spend. The agent runs on your Claude plan through `claude -p`.
+
+```sh
+pnpm dev      # the server and the page: http://127.0.0.1:5005
+pnpm local    # the local runner: it runs the agent on each job, in place of Slack and the bridge
+```
+
+| Paid part | The free swap |
+|---|---|
+| Exa search | Claude Code's own `WebSearch` and `WebFetch` |
+| Attio CRM | A local CRM in `data/crm.db` (SQLite, built into Node). Writes: `crm.note`, `crm.company`. The agent reads it through `ops-api GET /api/crm/companies/<domain>` |
+| Slack | The page: start a skill, ask a question, read each reply, ask a follow-up, and mark each result right or wrong. The page shows how often you agreed |
+| A box and Cloudflare | Your laptop, with `ACCESS_MODE=off` |
+
+`DAILY_RUN_CAP` (default 50) stops the agent for the day once it has run that many times. The Slack bridge counts against the same cap. Ollama is an option for bulk sorting on the Mac; nothing uses it yet.
+
+On a laptop the agent runs as you, so it can read `.env`. The free setup puts no key there.
+
 ## Put it on a box
 
 [`deploy/README.md`](deploy/README.md) has the six steps: Slack, the tunnel and Access, the box, Claude, the Worker, and the checks. One script sets up the box.

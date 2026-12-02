@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { SocketModeClient } from "@slack/socket-mode";
 import { WebClient } from "@slack/web-api";
 
+import { capLimit, takeRun } from "./cap.ts";
 import { accepts, type Mention, type Policy, promptFor, replyText, threadKey } from "./policy.ts";
 import { claudeRunner, RunError, type Runner, type RunnerConfig } from "./runner.ts";
 import { t3Runner } from "./t3.ts";
@@ -50,6 +51,10 @@ mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 const sessionsFile = join(dataDir, "sessions.json");
 const sessions: Record<string, string> = existsSync(sessionsFile) ? (JSON.parse(readFileSync(sessionsFile, "utf8")) as Record<string, string>) : {};
 
+// Runs a day: each run uses plan quota. The file is shared with the local runner and read by the server's page.
+const capFile = join(dataDir, "cap.json");
+const DAILY_RUN_CAP = capLimit(process.env.DAILY_RUN_CAP);
+
 // A few runs at once, and one at a time in a thread.
 const MAX_RUNS = Number(process.env.MAX_RUNS?.trim() || 2);
 if (!Number.isInteger(MAX_RUNS) || MAX_RUNS < 1) throw new Error("MAX_RUNS must be a whole number, 1 or more");
@@ -79,6 +84,10 @@ async function handle(m: Mention): Promise<void> {
     writeFileSync(sessionsFile, JSON.stringify(sessions), { mode: 0o600 });
   };
   try {
+    if (!takeRun(capFile, DAILY_RUN_CAP)) {
+      await web.chat.postMessage({ channel: m.channel, thread_ts: m.threadTs ?? m.ts, text: `:no_entry: The daily cap of ${DAILY_RUN_CAP} runs is used. Ask again tomorrow, or raise DAILY_RUN_CAP.` });
+      return;
+    }
     const result = await runner.run(prompt, sessions[key] ?? null, `Slack: ${prompt.slice(0, 60)}`);
     keep(result.session);
     await web.chat.postMessage({ channel: m.channel, thread_ts: m.threadTs ?? m.ts, text: replyText(result.text), unfurl_links: false });

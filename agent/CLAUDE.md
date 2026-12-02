@@ -11,13 +11,16 @@ ops-api GET "/api/jobs/<job id>"                           # the job. `input` is
 ops-api POST "/api/jobs/<job id>/complete" -d @result.json # your result, once
 ```
 
-`result.json` is `{"summary": "<one line>", "writes": [...]}`. `writes` is optional. The server makes each write for you. A 502 means a write failed: send the same result again. The one type it knows is a CRM note:
+`result.json` is `{"summary": "<one line>", "writes": [...]}`. `writes` is optional, at most 40. The server makes each write for you in the local CRM. A 502 means a write failed: send the same result again. Two types:
 
 ```json
-{ "type": "attio.note", "domain": "acme.com", "title": "Demo brief", "body": "<markdown>" }
+{ "type": "crm.note", "domain": "acme.com", "title": "Demo brief", "body": "<markdown>" }
+{ "type": "crm.company", "domain": "acme.com", "name": "Acme", "status": "fit", "icp": "<card name>", "score": 72 }
 ```
 
-**A message from a teammate.** The prompt is what they wrote. Answer it. No job, no `complete` call.
+`crm.company` changes only the fields you give. `status` is one of `new`, `fit`, `no-fit`, `contacted`, `replied`, `meeting`, `won`, `lost`. `score` is 0 to 100.
+
+**A message from a teammate.** The prompt is what they wrote, from Slack or the local page. Answer it. No job, no `complete` call.
 
 ## Rules
 
@@ -33,11 +36,12 @@ ops-api POST "/api/jobs/<job id>/complete" -d @result.json # your result, once
 
 | Tool | For |
 |---|---|
-| `ops-api` | The two server routes above |
-| `exa-api /search -d '{"query": "...", "numResults": 5, "contents": {"highlights": true}}'` | Web search |
-| `attio-api POST /v2/objects/<object>/records/query -d '{"filter": {...}, "limit": 50}'` | Find CRM records: `companies`, `people`, `deals`. Read only |
-| `attio-api GET "/v2/notes?parent_object=companies&parent_record_id=<id>&limit=10"` | Read CRM notes, or any other GET. Read only |
-| `slack-api conversations.history 'channel=<id>&limit=50'` | Read a Slack channel you are a member of. Also `conversations.replies`, `conversations.list`, `users.info`. Read only |
+| `ops-api` | The two job routes above |
+| `ops-api GET "/api/crm/companies/<domain>"` | One company in the local CRM and its last 20 notes. A 404 means the CRM does not hold it. Read only |
+| `ops-api GET "/api/crm/companies?status=fit&limit=50"` | Companies in the local CRM, newest change first. `status` is optional. Read only |
+| `WebSearch`, `WebFetch` | Search the web and read a page. Claude Code's own tools: no key, no cost beyond the plan |
+
+`exa-api`, `attio-api` and `slack-api` work only when their key is set in `.env`. The free setup has none: do not call them.
 
 ## Files
 
